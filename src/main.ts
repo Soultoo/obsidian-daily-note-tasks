@@ -9,6 +9,7 @@ import { DailyNoteManager } from './daily-note-manager';
 import { TemplateParser } from './template-parser';
 import { TaskAstParser } from './task-ast';
 import { RecurringManager } from './recurring-manager';
+import { NotificationService } from './notification-service';
 import { DEFAULT_SETTINGS, PluginSettings, RecurringBlueprint } from './types';
 
 export function formatPrefilledNote(note: string): string {
@@ -47,6 +48,7 @@ export default class DailyNoteTasksPlugin extends Plugin {
 	dailyNoteManager!: DailyNoteManager;
 	taskAstParser!: TaskAstParser;
 	recurringManager!: RecurringManager;
+	notificationService!: NotificationService;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -54,6 +56,7 @@ export default class DailyNoteTasksPlugin extends Plugin {
 		this.templateParser = new TemplateParser(this.app);
 		this.dailyNoteManager = new DailyNoteManager(this.app, () => this.settings);
 		this.taskAstParser = new TaskAstParser(this.app);
+		this.notificationService = new NotificationService(this.app, () => this.settings);
 		this.recurringManager = new RecurringManager(
 			this.app,
 			this.dailyNoteManager,
@@ -289,7 +292,8 @@ export default class DailyNoteTasksPlugin extends Plugin {
 					this.dailyNoteManager,
 					this.templateParser,
 					this.settings,
-					() => this.saveSettings()
+					() => this.saveSettings(),
+					this.notificationService
 				).open();
 			},
 		});
@@ -361,7 +365,8 @@ export default class DailyNoteTasksPlugin extends Plugin {
 			defaultDateMoment,
 			fromCodeBlock
 				? () => this.openCaptureModal(initialDoc, defaultDateMoment, true)
-				: undefined
+				: undefined,
+			this.notificationService
 		).open();
 	}
 

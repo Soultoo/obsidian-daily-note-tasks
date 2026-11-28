@@ -39,6 +39,12 @@ await esbuild.build({
 							setClass() { return this; }
 						}
 						export class MarkdownView {}
+						export async function requestUrl(req) {
+							if (globalThis.__mockRequestUrl) {
+								return globalThis.__mockRequestUrl(req);
+							}
+							return { status: 200, headers: {}, text: '', json: {} };
+						}
 					`,
 					resolveDir: process.cwd(),
 					loader: 'js',

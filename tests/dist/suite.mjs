@@ -4254,6 +4254,12 @@ var Setting = class {
 };
 var MarkdownView = class {
 };
+async function requestUrl(req) {
+  if (globalThis.__mockRequestUrl) {
+    return globalThis.__mockRequestUrl(req);
+  }
+  return { status: 200, headers: {}, text: "", json: {} };
+}
 
 // node_modules/chrono-node/dist/esm/types.js
 var Meridiem;
@@ -8279,6 +8285,140 @@ var RecurringTasksModal = class extends Modal {
   }
 };
 
+// src/notification-service.ts
+function generateRandomNtfyTopic() {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let result = "dnt-";
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i++) {
+      result += chars[bytes[i] % chars.length];
+    }
+  } else {
+    for (let i = 0; i < 12; i++) {
+      result += chars[Math.floor(Math.random() * chars.length)];
+    }
+  }
+  return result;
+}
+var NotificationService = class {
+  constructor(app, getSettings) {
+    this.app = app;
+    this.getSettings = getSettings;
+  }
+  isConfigured() {
+    const s = this.getSettings();
+    return Boolean(s.enableNotifications && s.ntfyTopic && s.ntfyTopic.trim().length > 0);
+  }
+  /**
+   * Schedules a push notification for a timed task at its designated time.
+   */
+  async scheduleTaskReminder(taskText, targetMoment, options = {}) {
+    if (!this.isConfigured()) {
+      return { success: false, message: "Notifications are disabled or topic is not set." };
+    }
+    const s = this.getSettings();
+    const leadTimeMinutes = s.notificationLeadTime || 0;
+    const deliveryMoment = targetMoment.clone().subtract(leadTimeMinutes, "minutes");
+    const now2 = (0, import_moment.default)();
+    if (deliveryMoment.isBefore(now2)) {
+      return { success: false, message: "Notification delivery time is in the past." };
+    }
+    const serverUrl = (s.notificationServerUrl || "https://ntfy.sh").replace(/\/+$/, "");
+    const topic = s.ntfyTopic.trim();
+    const url = `${serverUrl}/${encodeURIComponent(topic)}`;
+    const timeDisplay = targetMoment.format("HH:mm");
+    let title = `Task Reminder (${timeDisplay})`;
+    if (options.header) {
+      title = `@${options.header} (${timeDisplay})`;
+    }
+    const unixSeconds = Math.floor(deliveryMoment.valueOf() / 1e3);
+    const headers = {
+      Title: title,
+      Priority: s.notificationPriority || "high",
+      Tags: "alarm_clock,spiral_calendar_pad",
+      At: String(unixSeconds)
+    };
+    if (s.includeObsidianDeepLink !== false) {
+      const vaultName = this.app.vault.getName();
+      let link = `obsidian://open?vault=${encodeURIComponent(vaultName)}`;
+      if (options.noteName) {
+        link += `&file=${encodeURIComponent(options.noteName)}`;
+      }
+      headers.Actions = `view, Open in Obsidian, ${link}`;
+    }
+    try {
+      const response = await requestUrl({
+        url,
+        method: "POST",
+        body: taskText,
+        headers
+      });
+      if (response.status >= 200 && response.status < 300) {
+        const leadInfo = leadTimeMinutes > 0 ? ` (${leadTimeMinutes}m before)` : "";
+        const timeFormatted = deliveryMoment.format("MMM D, HH:mm");
+        return {
+          success: true,
+          scheduledFor: timeFormatted,
+          message: `Notification scheduled for ${timeFormatted}${leadInfo}`
+        };
+      } else {
+        return {
+          success: false,
+          message: `Notification server returned status ${response.status}`
+        };
+      }
+    } catch (error) {
+      console.error("Failed to schedule ntfy reminder:", error);
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : "Network error while scheduling notification"
+      };
+    }
+  }
+  /**
+   * Sends an immediate test notification to verify the phone and topic connection.
+   */
+  async sendTestNotification() {
+    const s = this.getSettings();
+    const serverUrl = (s.notificationServerUrl || "https://ntfy.sh").replace(/\/+$/, "");
+    const topic = s.ntfyTopic ? s.ntfyTopic.trim() : "";
+    if (!topic) {
+      return { success: false, error: "Please enter a Topic Name first." };
+    }
+    const url = `${serverUrl}/${encodeURIComponent(topic)}`;
+    const vaultName = this.app.vault.getName();
+    const deepLink = `obsidian://open?vault=${encodeURIComponent(vaultName)}`;
+    const headers = {
+      Title: "Test Notification \u{1F680}",
+      Priority: s.notificationPriority || "high",
+      Tags: "white_check_mark,tada",
+      Actions: `view, Open Obsidian, ${deepLink}`
+    };
+    try {
+      const response = await requestUrl({
+        url,
+        method: "POST",
+        body: `Connected successfully to Obsidian vault "${vaultName}"! You will receive task alerts here.`,
+        headers
+      });
+      if (response.status >= 200 && response.status < 300) {
+        new Notice(`Test notification sent to ntfy topic "${topic}"!`);
+        return { success: true };
+      } else {
+        const errorMsg = `Server returned HTTP ${response.status}`;
+        new Notice(`Failed to send test notification: ${errorMsg}`);
+        return { success: false, error: errorMsg };
+      }
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : "Network error";
+      new Notice(`Failed to send test notification: ${errorMsg}`);
+      return { success: false, error: errorMsg };
+    }
+  }
+};
+
 // src/settings.ts
 var DailyNoteTasksSettingTab = class extends PluginSettingTab {
   constructor(app, plugin) {
@@ -8391,6 +8531,83 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
+    new Setting(containerEl).setName("Mobile & desktop notifications (ntfy)").setHeading();
+    let notifSubSettingsContainer = null;
+    const updateNotifVisibility = () => {
+      if (notifSubSettingsContainer) {
+        notifSubSettingsContainer.classList.toggle(
+          "dnt-hidden",
+          !this.plugin.settings.enableNotifications
+        );
+      }
+    };
+    new Setting(containerEl).setName("Enable push notifications").setDesc("Schedule push notifications to your phone (iOS / Android) or desktop when a task has a designated time.").addToggle((toggle) => {
+      toggle.setValue(this.plugin.settings.enableNotifications === true).onChange(async (value) => {
+        this.plugin.settings.enableNotifications = value;
+        if (value && (!this.plugin.settings.ntfyTopic || !this.plugin.settings.ntfyTopic.trim())) {
+          this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+        }
+        await this.plugin.saveSettings();
+        this.renderSettings();
+      });
+    });
+    notifSubSettingsContainer = containerEl.createDiv({ cls: "dnt-notif-sub-settings" });
+    new Setting(notifSubSettingsContainer).setName("ntfy topic").setDesc("Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.").addText((text) => {
+      text.setPlaceholder("dnt-...").setValue(this.plugin.settings.ntfyTopic || "").onChange(async (value) => {
+        this.plugin.settings.ntfyTopic = value.trim();
+        await this.plugin.saveSettings();
+      });
+    }).addButton((btn) => {
+      btn.setButtonText("Copy link").setTooltip("Copy subscription URL to clipboard").onClick(() => {
+        const server = (this.plugin.settings.notificationServerUrl || "https://ntfy.sh").replace(/\/+$/, "");
+        const topic = (this.plugin.settings.ntfyTopic || "").trim();
+        if (topic) {
+          navigator.clipboard.writeText(`${server}/${topic}`);
+          new Notice("ntfy subscribe link copied to clipboard!");
+        } else {
+          new Notice("Please generate or enter a topic first.");
+        }
+      });
+    }).addButton((btn) => {
+      btn.setButtonText("Generate new").setTooltip("Generate a fresh unguessable private topic").onClick(async () => {
+        this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+        await this.plugin.saveSettings();
+        this.renderSettings();
+        new Notice(`Generated new private topic: ${this.plugin.settings.ntfyTopic}`);
+      });
+    });
+    new Setting(notifSubSettingsContainer).setName("Notification lead time").setDesc("When to trigger the reminder relative to the task designated time.").addDropdown((dropdown) => {
+      dropdown.addOption("0", "At designated time (0m)").addOption("5", "5 minutes before").addOption("10", "10 minutes before").addOption("15", "15 minutes before").addOption("30", "30 minutes before").setValue(String(this.plugin.settings.notificationLeadTime || 0)).onChange(async (value) => {
+        this.plugin.settings.notificationLeadTime = parseInt(value, 10);
+        await this.plugin.saveSettings();
+      });
+    });
+    new Setting(notifSubSettingsContainer).setName("Notification priority").setDesc("Device alert level: High vibrates and makes sound; Urgent bypasses mute/do-not-disturb on Android.").addDropdown((dropdown) => {
+      dropdown.addOption("default", "Default").addOption("high", "High (vibrates & sounds)").addOption("urgent", "Urgent / Max").setValue(this.plugin.settings.notificationPriority || "high").onChange(async (value) => {
+        this.plugin.settings.notificationPriority = value;
+        await this.plugin.saveSettings();
+      });
+    });
+    new Setting(notifSubSettingsContainer).setName("Include link to Obsidian").setDesc("Add an action button on the notification to open Obsidian directly.").addToggle((toggle) => {
+      toggle.setValue(this.plugin.settings.includeObsidianDeepLink !== false).onChange(async (value) => {
+        this.plugin.settings.includeObsidianDeepLink = value;
+        await this.plugin.saveSettings();
+      });
+    });
+    new Setting(notifSubSettingsContainer).setName("ntfy server URL").setDesc("Custom ntfy instance URL if you self-host. Defaults to https://ntfy.sh.").addText((text) => {
+      text.setPlaceholder("https://ntfy.sh").setValue(this.plugin.settings.notificationServerUrl || "https://ntfy.sh").onChange(async (value) => {
+        this.plugin.settings.notificationServerUrl = value.trim() || "https://ntfy.sh";
+        await this.plugin.saveSettings();
+      });
+    });
+    new Setting(notifSubSettingsContainer).setName("Test push notification").setDesc("Sends an immediate test alert to your topic so you can confirm your phone receives it.").addButton((button) => {
+      button.setButtonText("Send test alert").setCta().onClick(async () => {
+        button.setDisabled(true);
+        await this.plugin.notificationService.sendTestNotification();
+        button.setDisabled(false);
+      });
+    });
+    updateNotifVisibility();
     new Setting(containerEl).setName("Recurring tasks").setHeading();
     new Setting(containerEl).setName("Italicize recurring tasks").setDesc("Format recurring tasks in italics (cursive), matching vault template style (e.g. - [ ] *task name*).").addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.italicizeRecurringTasks !== false).onChange(async (value) => {
@@ -8582,6 +8799,70 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
             }
           }
         ]
+      },
+      {
+        type: "group",
+        heading: "Mobile & desktop notifications",
+        items: [
+          {
+            name: "Enable push notifications",
+            desc: "Schedule push notifications to your phone (iOS / Android) or desktop when a task has a designated time.",
+            control: {
+              type: "toggle",
+              key: "enableNotifications"
+            }
+          },
+          {
+            name: "ntfy topic",
+            desc: 'Your private topic name in the free ntfy mobile app (e.g. "my-daily-tasks-a7x9").',
+            visible: () => this.plugin.settings.enableNotifications,
+            control: {
+              type: "text",
+              key: "ntfyTopic",
+              placeholder: "my-obsidian-tasks-xyz"
+            }
+          },
+          {
+            name: "Notification lead time",
+            desc: "When to trigger the reminder relative to the task designated time.",
+            visible: () => this.plugin.settings.enableNotifications,
+            control: {
+              type: "dropdown",
+              key: "notificationLeadTime",
+              options: {
+                "0": "At designated time (0m)",
+                "5": "5 minutes before",
+                "10": "10 minutes before",
+                "15": "15 minutes before",
+                "30": "30 minutes before"
+              }
+            }
+          },
+          {
+            name: "Notification priority",
+            desc: "Device alert level (Default, High, Urgent).",
+            visible: () => this.plugin.settings.enableNotifications,
+            control: {
+              type: "dropdown",
+              key: "notificationPriority",
+              options: {
+                default: "Default",
+                high: "High (vibrates & sounds)",
+                urgent: "Urgent / Max"
+              }
+            }
+          },
+          {
+            name: "ntfy server URL",
+            desc: "Custom ntfy instance URL if you self-host. Defaults to https://ntfy.sh.",
+            visible: () => this.plugin.settings.enableNotifications,
+            control: {
+              type: "text",
+              key: "notificationServerUrl",
+              placeholder: "https://ntfy.sh"
+            }
+          }
+        ]
       }
     ];
   }
@@ -8603,7 +8884,13 @@ var DEFAULT_SETTINGS = {
   openNoteOnTaskAdd: false,
   openNoteInNewTab: false,
   swapToNewTab: true,
-  reopenCaptureOnCodeBlock: true
+  reopenCaptureOnCodeBlock: true,
+  enableNotifications: false,
+  notificationServerUrl: "https://ntfy.sh",
+  ntfyTopic: "",
+  notificationLeadTime: 0,
+  notificationPriority: "high",
+  includeObsidianDeepLink: true
 };
 
 // tests/suite.ts
@@ -9392,6 +9679,105 @@ var matchNote2;
   assert(boosts[0] > boosts[1], "header boost: recent header has higher boost than topmost note header");
   assert(boosts[1] > boosts[2], "header boost: topmost note header has higher boost than 2nd header");
   assert(boosts[2] > boosts[3], "header boost: 2nd header has higher boost than bottom header");
+}
+console.log("\n--- 13. Push Notification (ntfy) Tests ---");
+{
+  const mockApp2 = { vault: { getName: () => "TestVault" } };
+  let settings = { ...DEFAULT_SETTINGS, enableNotifications: false, ntfyTopic: "my-topic" };
+  const svc = new NotificationService(mockApp2, () => settings);
+  assertEqual(svc.isConfigured(), false, "notif: disabled when enableNotifications is false");
+  settings = { ...DEFAULT_SETTINGS, enableNotifications: true, ntfyTopic: "   " };
+  assertEqual(svc.isConfigured(), false, "notif: disabled when ntfyTopic is blank");
+  settings = { ...DEFAULT_SETTINGS, enableNotifications: true, ntfyTopic: "valid-topic" };
+  assertEqual(svc.isConfigured(), true, "notif: enabled when active and topic is set");
+}
+{
+  const mockApp2 = { vault: { getName: () => "My Vault" } };
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    enableNotifications: true,
+    ntfyTopic: "vault-tasks",
+    notificationServerUrl: "https://ntfy.sh",
+    notificationLeadTime: 0,
+    notificationPriority: "high",
+    includeObsidianDeepLink: true
+  };
+  const svc = new NotificationService(mockApp2, () => settings);
+  let capturedRequest = null;
+  globalThis.__mockRequestUrl = async (req) => {
+    capturedRequest = req;
+    return { status: 200, headers: {}, text: "ok", json: {} };
+  };
+  const futureTime = (0, import_moment.default)().add(2, "hours");
+  const res = await svc.scheduleTaskReminder("Call doctor", futureTime, {
+    header: "Todos",
+    noteName: "Health"
+  });
+  assertEqual(res.success, true, "notif: schedule succeeded");
+  assert(Boolean(capturedRequest), "notif: HTTP request was executed");
+  assertEqual(capturedRequest.url, "https://ntfy.sh/vault-tasks", "notif: correct ntfy endpoint");
+  assertEqual(capturedRequest.method, "POST", "notif: POST method used");
+  assertEqual(capturedRequest.body, "Call doctor", "notif: task text in body");
+  assertEqual(capturedRequest.headers.Priority, "high", "notif: high priority header");
+  assertEqual(capturedRequest.headers.Title, `@Todos (${futureTime.format("HH:mm")})`, "notif: title formatted with header and time");
+  const expectedUnix = String(Math.floor(futureTime.valueOf() / 1e3));
+  assertEqual(capturedRequest.headers.At, expectedUnix, "notif: exact unix timestamp in At header");
+  assert(
+    capturedRequest.headers.Actions.includes("obsidian://open?vault=My%20Vault&file=Health"),
+    "notif: Obsidian deep link included in action"
+  );
+}
+{
+  const mockApp2 = { vault: { getName: () => "TestVault" } };
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    enableNotifications: true,
+    ntfyTopic: "lead-test",
+    notificationLeadTime: 10
+  };
+  const svc = new NotificationService(mockApp2, () => settings);
+  let capturedRequest = null;
+  globalThis.__mockRequestUrl = async (req) => {
+    capturedRequest = req;
+    return { status: 200, headers: {}, text: "ok", json: {} };
+  };
+  const targetTime = (0, import_moment.default)().add(1, "hour");
+  const expectedDelivery = targetTime.clone().subtract(10, "minutes");
+  const res = await svc.scheduleTaskReminder("Review budget", targetTime);
+  assertEqual(res.success, true, "notif: lead time schedule succeeded");
+  const expectedUnix = String(Math.floor(expectedDelivery.valueOf() / 1e3));
+  assertEqual(capturedRequest.headers.At, expectedUnix, "notif: delivery is 10 minutes prior to task time");
+}
+{
+  const mockApp2 = { vault: { getName: () => "TestVault" } };
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    enableNotifications: true,
+    ntfyTopic: "past-test",
+    notificationLeadTime: 0
+  };
+  const svc = new NotificationService(mockApp2, () => settings);
+  const pastTime = (0, import_moment.default)().subtract(10, "minutes");
+  const res = await svc.scheduleTaskReminder("Old task", pastTime);
+  assertEqual(res.success, false, "notif: rejected past task delivery");
+  assert(res.message?.includes("past"), "notif: error message mentions past time");
+}
+{
+  const mockApp2 = { vault: { getName: () => "TestVault" } };
+  let settings = { ...DEFAULT_SETTINGS, ntfyTopic: "" };
+  const svc = new NotificationService(mockApp2, () => settings);
+  const failRes = await svc.sendTestNotification();
+  assertEqual(failRes.success, false, "notif test: fails when topic is empty");
+  settings = { ...DEFAULT_SETTINGS, ntfyTopic: "my-test-channel" };
+  let testRequest = null;
+  globalThis.__mockRequestUrl = async (req) => {
+    testRequest = req;
+    return { status: 200, headers: {}, text: "ok", json: {} };
+  };
+  const okRes = await svc.sendTestNotification();
+  assertEqual(okRes.success, true, "notif test: succeeds with valid topic");
+  assertEqual(testRequest.url, "https://ntfy.sh/my-test-channel", "notif test: sent to topic URL");
+  assertEqual(testRequest.headers.At, void 0, "notif test: immediate delivery (no At header)");
 }
 console.log(`
 === ALL STRESS TESTS COMPLETED: ${passed} PASSED, ${failed} FAILED ===

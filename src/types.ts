@@ -74,6 +74,12 @@ export interface PluginSettings {
 	openNoteInNewTab: boolean;
 	swapToNewTab: boolean;
 	reopenCaptureOnCodeBlock: boolean;
+	enableNotifications: boolean;
+	notificationServerUrl: string;
+	ntfyTopic: string;
+	notificationLeadTime: number;
+	notificationPriority: 'default' | 'high' | 'urgent';
+	includeObsidianDeepLink: boolean;
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {
@@ -92,4 +98,10 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 	openNoteInNewTab: false,
 	swapToNewTab: true,
 	reopenCaptureOnCodeBlock: true,
+	enableNotifications: false,
+	notificationServerUrl: 'https://ntfy.sh',
+	ntfyTopic: '',
+	notificationLeadTime: 0,
+	notificationPriority: 'high',
+	includeObsidianDeepLink: true,
 };

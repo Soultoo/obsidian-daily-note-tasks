@@ -12,6 +12,7 @@ import { DailyNoteManager } from './daily-note-manager';
 import { TemplateParser } from './template-parser';
 import { RecurringManager, formatCursiveTask } from './recurring-manager';
 import { formatRecurrenceLabel } from './recurrence-parser';
+import { NotificationService } from './notification-service';
 import { ParsedTask, PluginSettings, TemplateHeader, VaultNoteSuggestion } from './types';
 
 export class TaskCaptureModal extends Modal {
@@ -19,6 +20,7 @@ export class TaskCaptureModal extends Modal {
 	private dailyNoteManager: DailyNoteManager;
 	private templateParser: TemplateParser;
 	private recurringManager: RecurringManager;
+	private notificationService?: NotificationService;
 	private settings: PluginSettings;
 	private onSaveSettings: () => Promise<void>;
 	private initialDoc: string;
@@ -44,12 +46,14 @@ export class TaskCaptureModal extends Modal {
 		onSaveSettings: () => Promise<void>,
 		initialDoc = '',
 		defaultDateMoment: moment.Moment | null = null,
-		onReopen?: () => void
+		onReopen?: () => void,
+		notificationService?: NotificationService
 	) {
 		super(app);
 		this.dailyNoteManager = dailyNoteManager;
 		this.templateParser = templateParser;
 		this.recurringManager = recurringManager;
+		this.notificationService = notificationService;
 		this.settings = settings;
 		this.onSaveSettings = onSaveSettings;
 		this.initialDoc = initialDoc;
@@ -577,6 +581,18 @@ export class TaskCaptureModal extends Modal {
 					(h) => h.toLowerCase() !== targetHeader.toLowerCase()
 				);
 				this.settings.recentHeaders = [targetHeader, ...filteredHeaders].slice(0, 10);
+			}
+
+			// Schedule mobile/desktop push notification if task has a designated time
+			if (this.notificationService?.isConfigured() && parsed.hasTime && parsed.date) {
+				void this.notificationService.scheduleTaskReminder(
+					taskTextToInsert,
+					parsed.date,
+					{
+						header: targetHeader,
+						noteName: parsed.targetNote || undefined,
+					}
+				);
 			}
 
 			// If target note is specified (e.g. /groceries)

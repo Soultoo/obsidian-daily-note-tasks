@@ -96,6 +96,16 @@ label: + Add Grocery Item
 
 ---
 
+### 8. Mobile & Desktop Push Notifications (ntfy.sh)
+Never miss a task with scheduled push notifications delivered straight to your phone (iOS / Android) or desktop:
+- **Zero-Setup Mobile Alerts**: Uses [ntfy.sh](https://ntfy.sh), a free, open-source push notification service. Install the free ntfy app, subscribe to your private topic, and you are ready.
+- **Exact Designated Time Delivery**: Tasks captured or moved with a designated time (e.g. `tod 14:00 Call doctor`) are automatically scheduled to ring your phone at that minute.
+- **Configurable Lead Times**: Receive reminders at the designated time, or 5, 10, 15, or 30 minutes in advance.
+- **Deep Linking**: Notification actions include a one-tap button to open Obsidian and jump directly to your vault note.
+- **Self-Hostable**: Supports custom ntfy server URLs for users who run their own instances.
+
+---
+
 ## Quick Reference / Cheat Sheet
 
 | Syntax | Description | Example |

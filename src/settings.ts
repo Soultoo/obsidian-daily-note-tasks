@@ -1,6 +1,7 @@
-import { App, PluginSettingTab, Setting, SettingDefinitionItem } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting, SettingDefinitionItem } from 'obsidian';
 import type DailyNoteTasksPlugin from './main';
 import { RecurringTasksModal } from './recurring-modal';
+import { generateRandomNtfyTopic } from './notification-service';
 
 export class DailyNoteTasksSettingTab extends PluginSettingTab {
 	plugin: DailyNoteTasksPlugin;
@@ -208,6 +209,143 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					});
 			});
+
+		// Mobile & Desktop Notifications (ntfy.sh)
+		new Setting(containerEl).setName('Mobile & desktop notifications (ntfy)').setHeading();
+
+		let notifSubSettingsContainer: HTMLElement | null = null;
+		const updateNotifVisibility = () => {
+			if (notifSubSettingsContainer) {
+				notifSubSettingsContainer.classList.toggle(
+					'dnt-hidden',
+					!this.plugin.settings.enableNotifications
+				);
+			}
+		};
+
+		new Setting(containerEl)
+			.setName('Enable push notifications')
+			.setDesc('Schedule push notifications to your phone (iOS / Android) or desktop when a task has a designated time.')
+			.addToggle((toggle) => {
+				toggle
+					.setValue(this.plugin.settings.enableNotifications === true)
+					.onChange(async (value) => {
+						this.plugin.settings.enableNotifications = value;
+						if (value && (!this.plugin.settings.ntfyTopic || !this.plugin.settings.ntfyTopic.trim())) {
+							this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+						}
+						await this.plugin.saveSettings();
+						this.renderSettings();
+					});
+			});
+
+		notifSubSettingsContainer = containerEl.createDiv({ cls: 'dnt-notif-sub-settings' });
+
+		new Setting(notifSubSettingsContainer)
+			.setName('ntfy topic')
+			.setDesc('Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.')
+			.addText((text) => {
+				text
+					.setPlaceholder('dnt-...')
+					.setValue(this.plugin.settings.ntfyTopic || '')
+					.onChange(async (value) => {
+						this.plugin.settings.ntfyTopic = value.trim();
+						await this.plugin.saveSettings();
+					});
+			})
+			.addButton((btn) => {
+				btn.setButtonText('Copy link').setTooltip('Copy subscription URL to clipboard').onClick(() => {
+					const server = (this.plugin.settings.notificationServerUrl || 'https://ntfy.sh').replace(/\/+$/, '');
+					const topic = (this.plugin.settings.ntfyTopic || '').trim();
+					if (topic) {
+						navigator.clipboard.writeText(`${server}/${topic}`);
+						new Notice('ntfy subscribe link copied to clipboard!');
+					} else {
+						new Notice('Please generate or enter a topic first.');
+					}
+				});
+			})
+			.addButton((btn) => {
+				btn.setButtonText('Generate new').setTooltip('Generate a fresh unguessable private topic').onClick(async () => {
+					this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+					await this.plugin.saveSettings();
+					this.renderSettings();
+					new Notice(`Generated new private topic: ${this.plugin.settings.ntfyTopic}`);
+				});
+			});
+
+		new Setting(notifSubSettingsContainer)
+			.setName('Notification lead time')
+			.setDesc('When to trigger the reminder relative to the task designated time.')
+			.addDropdown((dropdown) => {
+				dropdown
+					.addOption('0', 'At designated time (0m)')
+					.addOption('5', '5 minutes before')
+					.addOption('10', '10 minutes before')
+					.addOption('15', '15 minutes before')
+					.addOption('30', '30 minutes before')
+					.setValue(String(this.plugin.settings.notificationLeadTime || 0))
+					.onChange(async (value) => {
+						this.plugin.settings.notificationLeadTime = parseInt(value, 10);
+						await this.plugin.saveSettings();
+					});
+			});
+
+		new Setting(notifSubSettingsContainer)
+			.setName('Notification priority')
+			.setDesc('Device alert level: High vibrates and makes sound; Urgent bypasses mute/do-not-disturb on Android.')
+			.addDropdown((dropdown) => {
+				dropdown
+					.addOption('default', 'Default')
+					.addOption('high', 'High (vibrates & sounds)')
+					.addOption('urgent', 'Urgent / Max')
+					.setValue(this.plugin.settings.notificationPriority || 'high')
+					.onChange(async (value: any) => {
+						this.plugin.settings.notificationPriority = value;
+						await this.plugin.saveSettings();
+					});
+			});
+
+		new Setting(notifSubSettingsContainer)
+			.setName('Include link to Obsidian')
+			.setDesc('Add an action button on the notification to open Obsidian directly.')
+			.addToggle((toggle) => {
+				toggle
+					.setValue(this.plugin.settings.includeObsidianDeepLink !== false)
+					.onChange(async (value) => {
+						this.plugin.settings.includeObsidianDeepLink = value;
+						await this.plugin.saveSettings();
+					});
+			});
+
+		new Setting(notifSubSettingsContainer)
+			.setName('ntfy server URL')
+			.setDesc('Custom ntfy instance URL if you self-host. Defaults to https://ntfy.sh.')
+			.addText((text) => {
+				text
+					.setPlaceholder('https://ntfy.sh')
+					.setValue(this.plugin.settings.notificationServerUrl || 'https://ntfy.sh')
+					.onChange(async (value) => {
+						this.plugin.settings.notificationServerUrl = value.trim() || 'https://ntfy.sh';
+						await this.plugin.saveSettings();
+					});
+			});
+
+		new Setting(notifSubSettingsContainer)
+			.setName('Test push notification')
+			.setDesc('Sends an immediate test alert to your topic so you can confirm your phone receives it.')
+			.addButton((button) => {
+				button
+					.setButtonText('Send test alert')
+					.setCta()
+					.onClick(async () => {
+						button.setDisabled(true);
+						await this.plugin.notificationService.sendTestNotification();
+						button.setDisabled(false);
+					});
+			});
+
+		updateNotifVisibility();
 
 		// Recurring Tasks
 		new Setting(containerEl).setName('Recurring tasks').setHeading();
@@ -430,6 +568,70 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						control: {
 							type: 'toggle',
 							key: 'italicizeRecurringTasks',
+						},
+					},
+				],
+			},
+			{
+				type: 'group',
+				heading: 'Mobile & desktop notifications',
+				items: [
+					{
+						name: 'Enable push notifications',
+						desc: 'Schedule push notifications to your phone (iOS / Android) or desktop when a task has a designated time.',
+						control: {
+							type: 'toggle',
+							key: 'enableNotifications',
+						},
+					},
+					{
+						name: 'ntfy topic',
+						desc: 'Your private topic name in the free ntfy mobile app (e.g. "my-daily-tasks-a7x9").',
+						visible: () => this.plugin.settings.enableNotifications,
+						control: {
+							type: 'text',
+							key: 'ntfyTopic',
+							placeholder: 'my-obsidian-tasks-xyz',
+						},
+					},
+					{
+						name: 'Notification lead time',
+						desc: 'When to trigger the reminder relative to the task designated time.',
+						visible: () => this.plugin.settings.enableNotifications,
+						control: {
+							type: 'dropdown',
+							key: 'notificationLeadTime',
+							options: {
+								'0': 'At designated time (0m)',
+								'5': '5 minutes before',
+								'10': '10 minutes before',
+								'15': '15 minutes before',
+								'30': '30 minutes before',
+							},
+						},
+					},
+					{
+						name: 'Notification priority',
+						desc: 'Device alert level (Default, High, Urgent).',
+						visible: () => this.plugin.settings.enableNotifications,
+						control: {
+							type: 'dropdown',
+							key: 'notificationPriority',
+							options: {
+								default: 'Default',
+								high: 'High (vibrates & sounds)',
+								urgent: 'Urgent / Max',
+							},
+						},
+					},
+					{
+						name: 'ntfy server URL',
+						desc: 'Custom ntfy instance URL if you self-host. Defaults to https://ntfy.sh.',
+						visible: () => this.plugin.settings.enableNotifications,
+						control: {
+							type: 'text',
+							key: 'notificationServerUrl',
+							placeholder: 'https://ntfy.sh',
 						},
 					},
 				],

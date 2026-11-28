@@ -10,6 +10,7 @@ import { parseTaskInput } from './parser';
 import { DailyNoteManager } from './daily-note-manager';
 import { TemplateParser } from './template-parser';
 import { ExtractedTaskBlock } from './task-ast';
+import { NotificationService } from './notification-service';
 import { ParsedTask, PluginSettings } from './types';
 
 export function applyTimeToMovedTask(
@@ -44,6 +45,7 @@ export class MoveTaskModal extends Modal {
 	private taskBlock: ExtractedTaskBlock;
 	private dailyNoteManager: DailyNoteManager;
 	private templateParser: TemplateParser;
+	private notificationService?: NotificationService;
 	private settings: PluginSettings;
 	private onSaveSettings: () => Promise<void>;
 	private editorView: EditorView | null = null;
@@ -58,7 +60,8 @@ export class MoveTaskModal extends Modal {
 		dailyNoteManager: DailyNoteManager,
 		templateParser: TemplateParser,
 		settings: PluginSettings,
-		onSaveSettings: () => Promise<void>
+		onSaveSettings: () => Promise<void>,
+		notificationService?: NotificationService
 	) {
 		super(app);
 		this.editor = editor;
@@ -67,6 +70,7 @@ export class MoveTaskModal extends Modal {
 		this.templateParser = templateParser;
 		this.settings = settings;
 		this.onSaveSettings = onSaveSettings;
+		this.notificationService = notificationService;
 	}
 
 	onOpen(): void {
@@ -316,6 +320,17 @@ export class MoveTaskModal extends Modal {
 				targetHeader,
 				taskTextToMove
 			);
+
+			// Schedule notification if time is set
+			if (this.notificationService?.isConfigured() && parsed.hasTime && parsed.date) {
+				void this.notificationService.scheduleTaskReminder(
+					taskTextToMove,
+					parsed.date,
+					{
+						header: targetHeader,
+					}
+				);
+			}
 
 			// 2. Slice out from active editor
 			const { startLine, endLine } = this.taskBlock;

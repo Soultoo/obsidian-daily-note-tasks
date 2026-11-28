@@ -12,6 +12,7 @@ import { applyTimeToMovedTask } from '../src/move-modal';
 import { DailyNoteTasksSettingTab } from '../src/settings';
 import { DEFAULT_SETTINGS } from '../src/types';
 import { getVaultNoteSuggestions } from '../src/editor-extensions';
+import { NotificationService } from '../src/notification-service';
 
 let passed = 0;
 let failed = 0;
@@ -970,6 +971,132 @@ console.log('--- 12. Wikilinks & Auto-Pairing Tests ---');
 	assert(boosts[0] > boosts[1], 'header boost: recent header has higher boost than topmost note header');
 	assert(boosts[1] > boosts[2], 'header boost: topmost note header has higher boost than 2nd header');
 	assert(boosts[2] > boosts[3], 'header boost: 2nd header has higher boost than bottom header');
+}
+
+// ----------------------------------------------------
+// 13. Mobile & Desktop Push Notification (ntfy) Tests
+// ----------------------------------------------------
+console.log('\n--- 13. Push Notification (ntfy) Tests ---');
+
+// Test 13.1: isConfigured checks enableNotifications and ntfyTopic
+{
+	const mockApp = { vault: { getName: () => 'TestVault' } } as any;
+	let settings = { ...DEFAULT_SETTINGS, enableNotifications: false, ntfyTopic: 'my-topic' };
+	const svc = new NotificationService(mockApp, () => settings);
+	assertEqual(svc.isConfigured(), false, 'notif: disabled when enableNotifications is false');
+
+	settings = { ...DEFAULT_SETTINGS, enableNotifications: true, ntfyTopic: '   ' };
+	assertEqual(svc.isConfigured(), false, 'notif: disabled when ntfyTopic is blank');
+
+	settings = { ...DEFAULT_SETTINGS, enableNotifications: true, ntfyTopic: 'valid-topic' };
+	assertEqual(svc.isConfigured(), true, 'notif: enabled when active and topic is set');
+}
+
+// Test 13.2: scheduleTaskReminder formats URL, payload, unix timestamp, and deep link
+{
+	const mockApp = { vault: { getName: () => 'My Vault' } } as any;
+	const settings = {
+		...DEFAULT_SETTINGS,
+		enableNotifications: true,
+		ntfyTopic: 'vault-tasks',
+		notificationServerUrl: 'https://ntfy.sh',
+		notificationLeadTime: 0,
+		notificationPriority: 'high' as const,
+		includeObsidianDeepLink: true,
+	};
+	const svc = new NotificationService(mockApp, () => settings);
+
+	let capturedRequest: any = null;
+	(globalThis as any).__mockRequestUrl = async (req: any) => {
+		capturedRequest = req;
+		return { status: 200, headers: {}, text: 'ok', json: {} };
+	};
+
+	const futureTime = moment().add(2, 'hours');
+	const res = await svc.scheduleTaskReminder('Call doctor', futureTime, {
+		header: 'Todos',
+		noteName: 'Health',
+	});
+
+	assertEqual(res.success, true, 'notif: schedule succeeded');
+	assert(Boolean(capturedRequest), 'notif: HTTP request was executed');
+	assertEqual(capturedRequest.url, 'https://ntfy.sh/vault-tasks', 'notif: correct ntfy endpoint');
+	assertEqual(capturedRequest.method, 'POST', 'notif: POST method used');
+	assertEqual(capturedRequest.body, 'Call doctor', 'notif: task text in body');
+	assertEqual(capturedRequest.headers.Priority, 'high', 'notif: high priority header');
+	assertEqual(capturedRequest.headers.Title, `@Todos (${futureTime.format('HH:mm')})`, 'notif: title formatted with header and time');
+
+	const expectedUnix = String(Math.floor(futureTime.valueOf() / 1000));
+	assertEqual(capturedRequest.headers.At, expectedUnix, 'notif: exact unix timestamp in At header');
+	assert(
+		capturedRequest.headers.Actions.includes('obsidian://open?vault=My%20Vault&file=Health'),
+		'notif: Obsidian deep link included in action'
+	);
+}
+
+// Test 13.3: scheduleTaskReminder respects lead time (e.g. 10m before)
+{
+	const mockApp = { vault: { getName: () => 'TestVault' } } as any;
+	const settings = {
+		...DEFAULT_SETTINGS,
+		enableNotifications: true,
+		ntfyTopic: 'lead-test',
+		notificationLeadTime: 10,
+	};
+	const svc = new NotificationService(mockApp, () => settings);
+
+	let capturedRequest: any = null;
+	(globalThis as any).__mockRequestUrl = async (req: any) => {
+		capturedRequest = req;
+		return { status: 200, headers: {}, text: 'ok', json: {} };
+	};
+
+	const targetTime = moment().add(1, 'hour');
+	const expectedDelivery = targetTime.clone().subtract(10, 'minutes');
+	const res = await svc.scheduleTaskReminder('Review budget', targetTime);
+
+	assertEqual(res.success, true, 'notif: lead time schedule succeeded');
+	const expectedUnix = String(Math.floor(expectedDelivery.valueOf() / 1000));
+	assertEqual(capturedRequest.headers.At, expectedUnix, 'notif: delivery is 10 minutes prior to task time');
+}
+
+// Test 13.4: scheduleTaskReminder rejects past delivery moments
+{
+	const mockApp = { vault: { getName: () => 'TestVault' } } as any;
+	const settings = {
+		...DEFAULT_SETTINGS,
+		enableNotifications: true,
+		ntfyTopic: 'past-test',
+		notificationLeadTime: 0,
+	};
+	const svc = new NotificationService(mockApp, () => settings);
+
+	const pastTime = moment().subtract(10, 'minutes');
+	const res = await svc.scheduleTaskReminder('Old task', pastTime);
+	assertEqual(res.success, false, 'notif: rejected past task delivery');
+	assert(res.message?.includes('past'), 'notif: error message mentions past time');
+}
+
+// Test 13.5: sendTestNotification requires topic and sends immediate test notification
+{
+	const mockApp = { vault: { getName: () => 'TestVault' } } as any;
+	let settings = { ...DEFAULT_SETTINGS, ntfyTopic: '' };
+	const svc = new NotificationService(mockApp, () => settings);
+
+	const failRes = await svc.sendTestNotification();
+	assertEqual(failRes.success, false, 'notif test: fails when topic is empty');
+
+	settings = { ...DEFAULT_SETTINGS, ntfyTopic: 'my-test-channel' };
+	let testRequest: any = null;
+	(globalThis as any).__mockRequestUrl = async (req: any) => {
+		testRequest = req;
+		return { status: 200, headers: {}, text: 'ok', json: {} };
+	};
+
+	const okRes = await svc.sendTestNotification();
+	assertEqual(okRes.success, true, 'notif test: succeeds with valid topic');
+	assertEqual(testRequest.url, 'https://ntfy.sh/my-test-channel', 'notif test: sent to topic URL');
+	assertEqual(testRequest.headers.At, undefined, 'notif test: immediate delivery (no At header)');
 }
 
 console.log(`\n=== ALL STRESS TESTS COMPLETED: ${passed} PASSED, ${failed} FAILED ===\n`);
