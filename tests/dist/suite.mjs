@@ -8293,11 +8293,12 @@ function generateRandomNtfyTopic() {
     const bytes = new Uint8Array(12);
     crypto.getRandomValues(bytes);
     for (let i = 0; i < bytes.length; i++) {
-      result += chars[bytes[i] % chars.length];
+      const byteVal = bytes[i] ?? 0;
+      result += chars.charAt(byteVal % chars.length);
     }
   } else {
     for (let i = 0; i < 12; i++) {
-      result += chars[Math.floor(Math.random() * chars.length)];
+      result += chars.charAt(Math.floor(Math.random() * chars.length));
     }
   }
   return result;
@@ -8552,8 +8553,8 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
       });
     });
     notifSubSettingsContainer = containerEl.createDiv({ cls: "dnt-notif-sub-settings" });
-    new Setting(notifSubSettingsContainer).setName("ntfy topic").setDesc("Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.").addText((text) => {
-      text.setPlaceholder("dnt-...").setValue(this.plugin.settings.ntfyTopic || "").onChange(async (value) => {
+    new Setting(notifSubSettingsContainer).setName("Ntfy topic").setDesc("Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.").addText((text) => {
+      text.setPlaceholder("Dnt-...").setValue(this.plugin.settings.ntfyTopic || "").onChange(async (value) => {
         this.plugin.settings.ntfyTopic = value.trim();
         await this.plugin.saveSettings();
       });
@@ -8562,8 +8563,8 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
         const server = (this.plugin.settings.notificationServerUrl || "https://ntfy.sh").replace(/\/+$/, "");
         const topic = (this.plugin.settings.ntfyTopic || "").trim();
         if (topic) {
-          navigator.clipboard.writeText(`${server}/${topic}`);
-          new Notice("ntfy subscribe link copied to clipboard!");
+          void navigator.clipboard.writeText(`${server}/${topic}`);
+          new Notice("Ntfy subscribe link copied to clipboard!");
         } else {
           new Notice("Please generate or enter a topic first.");
         }
@@ -8577,13 +8578,13 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
       });
     });
     new Setting(notifSubSettingsContainer).setName("Notification lead time").setDesc("When to trigger the reminder relative to the task designated time.").addDropdown((dropdown) => {
-      dropdown.addOption("0", "At designated time (0m)").addOption("5", "5 minutes before").addOption("10", "10 minutes before").addOption("15", "15 minutes before").addOption("30", "30 minutes before").setValue(String(this.plugin.settings.notificationLeadTime || 0)).onChange(async (value) => {
+      dropdown.addOption("0", "At designated time (0m)").addOption("5", "5 Minutes before").addOption("10", "10 Minutes before").addOption("15", "15 Minutes before").addOption("30", "30 Minutes before").setValue(String(this.plugin.settings.notificationLeadTime || 0)).onChange(async (value) => {
         this.plugin.settings.notificationLeadTime = parseInt(value, 10);
         await this.plugin.saveSettings();
       });
     });
     new Setting(notifSubSettingsContainer).setName("Notification priority").setDesc("Device alert level: High vibrates and makes sound; Urgent bypasses mute/do-not-disturb on Android.").addDropdown((dropdown) => {
-      dropdown.addOption("default", "Default").addOption("high", "High (vibrates & sounds)").addOption("urgent", "Urgent / Max").setValue(this.plugin.settings.notificationPriority || "high").onChange(async (value) => {
+      dropdown.addOption("default", "Default").addOption("high", "High (vibrates & sounds)").addOption("urgent", "Urgent / max").setValue(this.plugin.settings.notificationPriority || "high").onChange(async (value) => {
         this.plugin.settings.notificationPriority = value;
         await this.plugin.saveSettings();
       });
@@ -8594,7 +8595,7 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    new Setting(notifSubSettingsContainer).setName("ntfy server URL").setDesc("Custom ntfy instance URL if you self-host. Defaults to https://ntfy.sh.").addText((text) => {
+    new Setting(notifSubSettingsContainer).setName("Ntfy server URL").setDesc("Custom ntfy instance URL if you self-host. Defaults to HTTPS://ntfy.sh.").addText((text) => {
       text.setPlaceholder("https://ntfy.sh").setValue(this.plugin.settings.notificationServerUrl || "https://ntfy.sh").onChange(async (value) => {
         this.plugin.settings.notificationServerUrl = value.trim() || "https://ntfy.sh";
         await this.plugin.saveSettings();
@@ -8602,9 +8603,9 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
     });
     new Setting(notifSubSettingsContainer).setName("Test push notification").setDesc("Sends an immediate test alert to your topic so you can confirm your phone receives it.").addButton((button) => {
       button.setButtonText("Send test alert").setCta().onClick(async () => {
-        button.setDisabled(true);
+        button.buttonEl.disabled = true;
         await this.plugin.notificationService.sendTestNotification();
-        button.setDisabled(false);
+        button.buttonEl.disabled = false;
       });
     });
     updateNotifVisibility();
@@ -8813,7 +8814,7 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
             }
           },
           {
-            name: "ntfy topic",
+            name: "Ntfy topic",
             desc: 'Your private topic name in the free ntfy mobile app (e.g. "my-daily-tasks-a7x9").',
             visible: () => this.plugin.settings.enableNotifications,
             control: {
@@ -8831,10 +8832,10 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
               key: "notificationLeadTime",
               options: {
                 "0": "At designated time (0m)",
-                "5": "5 minutes before",
-                "10": "10 minutes before",
-                "15": "15 minutes before",
-                "30": "30 minutes before"
+                "5": "5 Minutes before",
+                "10": "10 Minutes before",
+                "15": "15 Minutes before",
+                "30": "30 Minutes before"
               }
             }
           },
@@ -8848,13 +8849,13 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
               options: {
                 default: "Default",
                 high: "High (vibrates & sounds)",
-                urgent: "Urgent / Max"
+                urgent: "Urgent / max"
               }
             }
           },
           {
-            name: "ntfy server URL",
-            desc: "Custom ntfy instance URL if you self-host. Defaults to https://ntfy.sh.",
+            name: "Ntfy server URL",
+            desc: "Custom ntfy instance URL if you self-host. Defaults to HTTPS://ntfy.sh.",
             visible: () => this.plugin.settings.enableNotifications,
             control: {
               type: "text",
