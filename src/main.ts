@@ -9,7 +9,7 @@ import { DailyNoteManager } from './daily-note-manager';
 import { TemplateParser } from './template-parser';
 import { TaskAstParser } from './task-ast';
 import { RecurringManager } from './recurring-manager';
-import { NotificationService } from './notification-service';
+import { NotificationService, generateRandomNtfyTopic } from './notification-service';
 import { DEFAULT_SETTINGS, PluginSettings, RecurringBlueprint } from './types';
 
 export function formatPrefilledNote(note: string): string {
@@ -343,6 +343,15 @@ export default class DailyNoteTasksPlugin extends Plugin {
 			},
 		});
 
+		// Command 5: Send Test Push Notification
+		this.addCommand({
+			id: 'send-test-push-notification',
+			name: 'Send test push notification',
+			callback: async () => {
+				await this.notificationService.sendTestNotification();
+			},
+		});
+
 		// Add Settings tab
 		this.addSettingTab(new DailyNoteTasksSettingTab(this.app, this));
 	}
@@ -408,6 +417,9 @@ export default class DailyNoteTasksPlugin extends Plugin {
 		}
 		if (this.settings.reopenCaptureOnCodeBlock === undefined) {
 			this.settings.reopenCaptureOnCodeBlock = true;
+		}
+		if (this.settings.enableNotifications && (!this.settings.ntfyTopic || !this.settings.ntfyTopic.trim())) {
+			this.settings.ntfyTopic = generateRandomNtfyTopic();
 		}
 	}
 

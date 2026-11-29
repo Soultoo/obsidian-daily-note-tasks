@@ -8425,6 +8425,11 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+    this.settingItems = [];
+  }
+  renderTab() {
+    this.settingItems = [];
+    this.renderSettings();
   }
   display() {
     this.renderSettings();
@@ -8533,27 +8538,29 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
       });
     });
     new Setting(containerEl).setName("Mobile & desktop notifications (ntfy)").setHeading();
-    let notifSubSettingsContainer = null;
+    const notifSettings = [];
     const updateNotifVisibility = () => {
-      if (notifSubSettingsContainer) {
-        notifSubSettingsContainer.classList.toggle(
-          "dnt-hidden",
-          !this.plugin.settings.enableNotifications
-        );
+      const enabled = this.plugin.settings.enableNotifications === true;
+      for (const s of notifSettings) {
+        s.settingEl.classList.toggle("dnt-hidden", !enabled);
       }
     };
+    let topicInput = null;
     new Setting(containerEl).setName("Enable push notifications").setDesc("Schedule push notifications to your phone (iOS / Android) or desktop when a task has a designated time.").addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.enableNotifications === true).onChange(async (value) => {
         this.plugin.settings.enableNotifications = value;
         if (value && (!this.plugin.settings.ntfyTopic || !this.plugin.settings.ntfyTopic.trim())) {
           this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+          if (topicInput) {
+            topicInput.setValue(this.plugin.settings.ntfyTopic);
+          }
         }
         await this.plugin.saveSettings();
-        this.renderSettings();
+        updateNotifVisibility();
       });
     });
-    notifSubSettingsContainer = containerEl.createDiv({ cls: "dnt-notif-sub-settings" });
-    new Setting(notifSubSettingsContainer).setName("Ntfy topic").setDesc("Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.").addText((text) => {
+    const topicSetting = new Setting(containerEl).setName("Ntfy topic").setDesc("Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.").setClass("dnt-sub-setting").addText((text) => {
+      topicInput = text;
       text.setPlaceholder("Dnt-...").setValue(this.plugin.settings.ntfyTopic || "").onChange(async (value) => {
         this.plugin.settings.ntfyTopic = value.trim();
         await this.plugin.saveSettings();
@@ -8571,43 +8578,54 @@ var DailyNoteTasksSettingTab = class extends PluginSettingTab {
       });
     }).addButton((btn) => {
       btn.setButtonText("Generate new").setTooltip("Generate a fresh unguessable private topic").onClick(async () => {
-        this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+        const newTopic = generateRandomNtfyTopic();
+        this.plugin.settings.ntfyTopic = newTopic;
+        if (topicInput) {
+          topicInput.setValue(newTopic);
+        }
         await this.plugin.saveSettings();
-        this.renderSettings();
-        new Notice(`Generated new private topic: ${this.plugin.settings.ntfyTopic}`);
+        new Notice(`Generated new private topic: ${newTopic}`);
       });
     });
-    new Setting(notifSubSettingsContainer).setName("Notification lead time").setDesc("When to trigger the reminder relative to the task designated time.").addDropdown((dropdown) => {
+    notifSettings.push(topicSetting);
+    const leadTimeSetting = new Setting(containerEl).setName("Notification lead time").setDesc("When to trigger the reminder relative to the task designated time.").setClass("dnt-sub-setting").addDropdown((dropdown) => {
       dropdown.addOption("0", "At designated time (0m)").addOption("5", "5 Minutes before").addOption("10", "10 Minutes before").addOption("15", "15 Minutes before").addOption("30", "30 Minutes before").setValue(String(this.plugin.settings.notificationLeadTime || 0)).onChange(async (value) => {
         this.plugin.settings.notificationLeadTime = parseInt(value, 10);
         await this.plugin.saveSettings();
       });
     });
-    new Setting(notifSubSettingsContainer).setName("Notification priority").setDesc("Device alert level: High vibrates and makes sound; Urgent bypasses mute/do-not-disturb on Android.").addDropdown((dropdown) => {
+    notifSettings.push(leadTimeSetting);
+    const prioritySetting = new Setting(containerEl).setName("Notification priority").setDesc("Device alert level: High vibrates and makes sound; Urgent bypasses mute/do-not-disturb on Android.").setClass("dnt-sub-setting").addDropdown((dropdown) => {
       dropdown.addOption("default", "Default").addOption("high", "High (vibrates & sounds)").addOption("urgent", "Urgent / max").setValue(this.plugin.settings.notificationPriority || "high").onChange(async (value) => {
         this.plugin.settings.notificationPriority = value;
         await this.plugin.saveSettings();
       });
     });
-    new Setting(notifSubSettingsContainer).setName("Include link to Obsidian").setDesc("Add an action button on the notification to open Obsidian directly.").addToggle((toggle) => {
+    notifSettings.push(prioritySetting);
+    const deepLinkSetting = new Setting(containerEl).setName("Include link to Obsidian").setDesc("Add an action button on the notification to open Obsidian directly.").setClass("dnt-sub-setting").addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.includeObsidianDeepLink !== false).onChange(async (value) => {
         this.plugin.settings.includeObsidianDeepLink = value;
         await this.plugin.saveSettings();
       });
     });
-    new Setting(notifSubSettingsContainer).setName("Ntfy server URL").setDesc("Custom ntfy instance URL if you self-host. Defaults to HTTPS://ntfy.sh.").addText((text) => {
+    notifSettings.push(deepLinkSetting);
+    const serverUrlSetting = new Setting(containerEl).setName("Ntfy server URL").setDesc("Custom ntfy instance URL if you self-host. Defaults to HTTPS://ntfy.sh.").setClass("dnt-sub-setting").addText((text) => {
       text.setPlaceholder("https://ntfy.sh").setValue(this.plugin.settings.notificationServerUrl || "https://ntfy.sh").onChange(async (value) => {
         this.plugin.settings.notificationServerUrl = value.trim() || "https://ntfy.sh";
         await this.plugin.saveSettings();
       });
     });
-    new Setting(notifSubSettingsContainer).setName("Test push notification").setDesc("Sends an immediate test alert to your topic so you can confirm your phone receives it.").addButton((button) => {
+    notifSettings.push(serverUrlSetting);
+    const testSetting = new Setting(containerEl).setName("Test push notification").setDesc("Sends an immediate test alert to your topic so you can confirm your phone receives it.").setClass("dnt-sub-setting").addButton((button) => {
       button.setButtonText("Send test alert").setCta().onClick(async () => {
         button.buttonEl.disabled = true;
+        button.setButtonText("Sending...");
         await this.plugin.notificationService.sendTestNotification();
+        button.setButtonText("Send test alert");
         button.buttonEl.disabled = false;
       });
     });
+    notifSettings.push(testSetting);
     updateNotifVisibility();
     new Setting(containerEl).setName("Recurring tasks").setHeading();
     new Setting(containerEl).setName("Italicize recurring tasks").setDesc("Format recurring tasks in italics (cursive), matching vault template style (e.g. - [ ] *task name*).").addToggle((toggle) => {

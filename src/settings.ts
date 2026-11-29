@@ -1,7 +1,11 @@
-import { App, Notice, PluginSettingTab, Setting, SettingDefinitionItem } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting, SettingDefinitionItem, TextComponent } from 'obsidian';
 import type DailyNoteTasksPlugin from './main';
 import { RecurringTasksModal } from './recurring-modal';
 import { generateRandomNtfyTopic } from './notification-service';
+
+interface SettingTabInternal {
+	settingItems?: unknown[];
+}
 
 export class DailyNoteTasksSettingTab extends PluginSettingTab {
 	plugin: DailyNoteTasksPlugin;
@@ -9,6 +13,12 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 	constructor(app: App, plugin: DailyNoteTasksPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
+		(this as unknown as SettingTabInternal).settingItems = [];
+	}
+
+	renderTab(): void {
+		(this as unknown as SettingTabInternal).settingItems = [];
+		this.renderSettings();
 	}
 
 	display(): void {
@@ -213,15 +223,15 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 		// Mobile & Desktop Notifications (ntfy.sh)
 		new Setting(containerEl).setName('Mobile & desktop notifications (ntfy)').setHeading();
 
-		let notifSubSettingsContainer: HTMLElement | null = null;
+		const notifSettings: Setting[] = [];
 		const updateNotifVisibility = () => {
-			if (notifSubSettingsContainer) {
-				notifSubSettingsContainer.classList.toggle(
-					'dnt-hidden',
-					!this.plugin.settings.enableNotifications
-				);
+			const enabled = this.plugin.settings.enableNotifications === true;
+			for (const s of notifSettings) {
+				s.settingEl.classList.toggle('dnt-hidden', !enabled);
 			}
 		};
+
+		let topicInput: TextComponent | null = null;
 
 		new Setting(containerEl)
 			.setName('Enable push notifications')
@@ -233,18 +243,21 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						this.plugin.settings.enableNotifications = value;
 						if (value && (!this.plugin.settings.ntfyTopic || !this.plugin.settings.ntfyTopic.trim())) {
 							this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+							if (topicInput) {
+								topicInput.setValue(this.plugin.settings.ntfyTopic);
+							}
 						}
 						await this.plugin.saveSettings();
-						this.renderSettings();
+						updateNotifVisibility();
 					});
 			});
 
-		notifSubSettingsContainer = containerEl.createDiv({ cls: 'dnt-notif-sub-settings' });
-
-		new Setting(notifSubSettingsContainer)
+		const topicSetting = new Setting(containerEl)
 			.setName('Ntfy topic')
 			.setDesc('Your unguessable private topic for the free ntfy mobile app. Each user gets their own unique topic.')
+			.setClass('dnt-sub-setting')
 			.addText((text) => {
+				topicInput = text;
 				text
 					.setPlaceholder('Dnt-...')
 					.setValue(this.plugin.settings.ntfyTopic || '')
@@ -267,16 +280,21 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 			})
 			.addButton((btn) => {
 				btn.setButtonText('Generate new').setTooltip('Generate a fresh unguessable private topic').onClick(async () => {
-					this.plugin.settings.ntfyTopic = generateRandomNtfyTopic();
+					const newTopic = generateRandomNtfyTopic();
+					this.plugin.settings.ntfyTopic = newTopic;
+					if (topicInput) {
+						topicInput.setValue(newTopic);
+					}
 					await this.plugin.saveSettings();
-					this.renderSettings();
-					new Notice(`Generated new private topic: ${this.plugin.settings.ntfyTopic}`);
+					new Notice(`Generated new private topic: ${newTopic}`);
 				});
 			});
+		notifSettings.push(topicSetting);
 
-		new Setting(notifSubSettingsContainer)
+		const leadTimeSetting = new Setting(containerEl)
 			.setName('Notification lead time')
 			.setDesc('When to trigger the reminder relative to the task designated time.')
+			.setClass('dnt-sub-setting')
 			.addDropdown((dropdown) => {
 				dropdown
 					.addOption('0', 'At designated time (0m)')
@@ -290,10 +308,12 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					});
 			});
+		notifSettings.push(leadTimeSetting);
 
-		new Setting(notifSubSettingsContainer)
+		const prioritySetting = new Setting(containerEl)
 			.setName('Notification priority')
 			.setDesc('Device alert level: High vibrates and makes sound; Urgent bypasses mute/do-not-disturb on Android.')
+			.setClass('dnt-sub-setting')
 			.addDropdown((dropdown) => {
 				dropdown
 					.addOption('default', 'Default')
@@ -305,10 +325,12 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					});
 			});
+		notifSettings.push(prioritySetting);
 
-		new Setting(notifSubSettingsContainer)
+		const deepLinkSetting = new Setting(containerEl)
 			.setName('Include link to Obsidian')
 			.setDesc('Add an action button on the notification to open Obsidian directly.')
+			.setClass('dnt-sub-setting')
 			.addToggle((toggle) => {
 				toggle
 					.setValue(this.plugin.settings.includeObsidianDeepLink !== false)
@@ -317,10 +339,12 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					});
 			});
+		notifSettings.push(deepLinkSetting);
 
-		new Setting(notifSubSettingsContainer)
+		const serverUrlSetting = new Setting(containerEl)
 			.setName('Ntfy server URL')
 			.setDesc('Custom ntfy instance URL if you self-host. Defaults to HTTPS://ntfy.sh.')
+			.setClass('dnt-sub-setting')
 			.addText((text) => {
 				text
 					.setPlaceholder('https://ntfy.sh')
@@ -330,20 +354,25 @@ export class DailyNoteTasksSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					});
 			});
+		notifSettings.push(serverUrlSetting);
 
-		new Setting(notifSubSettingsContainer)
+		const testSetting = new Setting(containerEl)
 			.setName('Test push notification')
 			.setDesc('Sends an immediate test alert to your topic so you can confirm your phone receives it.')
+			.setClass('dnt-sub-setting')
 			.addButton((button) => {
 				button
 					.setButtonText('Send test alert')
 					.setCta()
 					.onClick(async () => {
 						button.buttonEl.disabled = true;
+						button.setButtonText('Sending...');
 						await this.plugin.notificationService.sendTestNotification();
+						button.setButtonText('Send test alert');
 						button.buttonEl.disabled = false;
 					});
 			});
+		notifSettings.push(testSetting);
 
 		updateNotifVisibility();
 

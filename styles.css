@@ -456,6 +456,13 @@
 	transition: all 0.2s ease;
 }
 
+.dnt-sub-setting .setting-item-control {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+
 .dnt-sub-setting-indent {
 	padding-left: 38px !important;
 	border-left: 3px solid var(--color-blue, #3b82f6) !important;
